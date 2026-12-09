@@ -16,9 +16,8 @@ References to be cited when using FACIT :
   - `constants.f90`, `facit_mi.f90` — actively maintained **multi-ion** collisional impurity transport & poloidal asymmetry kernel (`develop` branch), compiled into `facitpy_mi*.so` via `f2py` (**default kernel**).
   - `facit.f90` — legacy single-ion kernel compiled into `facitpy*.so` for optional comparison (`<kernel>single_ion</kernel>`).
   - `build_facitpy.sh` — portable `gfortran`/`ifx` + `f2py` build script (builds both `facitpy_mi*.so` and `facitpy*.so`; auto-detects FlexiBLAS/MKL/LAPACK and NumPy 1 distutils vs NumPy 2 meson).
-  - `dd_compat.h` — Fortran/fpp IMAS DD 3.42.x vs DD 4.x compatibility macros.
 - **IMAS DD3/DD4 compatibility (`dd_compat.py`):**
-  - Python counterpart of `fortran_src/dd_compat.h` (handles `b_field_phi`/`b_field_tor`, `psi_magnetic_axis`/`psi_axis`, `ion.name`/`label`, `element.z_n` `int` in DD4 vs `float` in DD3, `grid_v`, `to_running_dd`, `get_slice`, and both `imas-python` & `IMAS-AL-Python`).
+  - Handles `b_field_phi`/`b_field_tor`, `psi_magnetic_axis`/`psi_axis`, `ion.name`/`label`, `element.z_n` `int` in DD4 vs `float` in DD3, `grid_v`, `to_running_dd`, `get_slice`, and both `imas-python` & `IMAS-AL-Python`.
   - Uses lazy IMAS imports so pure-Python users do not need IMAS installed.
 - **Python interfaces (`python_src/`):**
   - `facit_runner.py` — pure-Python interface (`run_facit_profiles`), **no IMAS and no MUSCLE3 required** (defaults to `kernel="multi_ion"` using `facit_mi.f90`; optional `kernel="single_ion"`).
@@ -48,7 +47,7 @@ core_transport = run_facit_ids(equilibrium, core_profiles, code_parameters="inpu
 ### Output
 | Output | Type | Fields written | Notes (DD 3.42 vs DD 4) |
 |---|---|---|---|
-| **`core_transport`** | IMAS IDS | `ids_properties.{homogeneous_time, comment}`, `code.{name, repository, parameters}`, `time`, and **4 neoclassical models**:<br>• `model[0]`: Total FACIT (`Da`, `Vconv`, `Flux_imp`)<br>• `model[1]`: `FACIT_PS` (`Da_PS`, `Va_PS`)<br>• `model[2]`: `FACIT_BP` (`Da_BP`, `Va_BP`)<br>• `model[3]`: `FACIT_CL` (`Da_CL`, `Va_CL`)<br>Each model populates `profiles_1d[0].{time, grid_d, grid_v, grid_flux}` and `ion[0].{name, element[0].{a, z_n}, z_ion_1d, particles.{d, v, flux}}`. | `grid_v` populated in DD 4; `element[0].z_n` is `INT_0D` in DD 4 and `FLT_0D` in DD 3; `ion.name` in DD ≥ 3.42 (`ion.label` in DD < 3.42) |
+| **`core_transport`** | IMAS IDS | `ids_properties.{homogeneous_time, comment}`, `code.{name, repository, parameters}`, `time`, and **one model** `model[0]` (`identifier` = `neoclassical`, index 5): total FACIT transport (`Da`, `Vconv`, `Flux_imp`).<br>It populates `profiles_1d[0].{time, grid_d, grid_v, grid_flux}` and `ion[0].{name, element[0].{a, z_n}, z_ion_1d, particles.{d, v, flux}}`. | `grid_v` populated in DD 4; `element[0].z_n` is `INT_0D` in DD 4 and `FLT_0D` in DD 3; `ion.name` in DD ≥ 3.42 (`ion.label` in DD < 3.42) |
 
 *(In MUSCLE3 mode, these exact serialized IDSs flow over ports `F_INIT: [equilibrium_in, core_profiles_in]` → `O_F: [core_transport_out]` with `facit.code_parameters: '../../../../input/input_facit.xml'` as declared in `coupling.ymmsl`.)*
 

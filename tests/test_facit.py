@@ -136,9 +136,10 @@ def test_imas_direct_dd3_and_dd4(dd_major: int, tmp_path: Path):
 
     equilibrium, core_profiles = _make_sample_ids(dd_version)
     core_transport = run_facit_ids(equilibrium, core_profiles, code_parameters=DEFAULT_CODE_PARAMETERS_PATH)
-    # Strictly returns ONLY core_transport IDS with 4 neoclassical models (Total, PS, BP, CL)
+    # Strictly returns ONLY core_transport IDS with one neoclassical model (total)
     assert str(core_transport.code.name) == "FACIT_MI"
-    assert len(core_transport.model) == 4
+    assert len(core_transport.model) == 1
+    assert int(core_transport.model[0].identifier.index) == 5
     assert "<parameters>" in str(core_transport.code.parameters)
     imp = core_transport.model[0].profiles_1d[0].ion[0]
     da = np.asarray(imp.particles.d, dtype=float)
@@ -150,7 +151,7 @@ def test_imas_direct_dd3_and_dd4(dd_major: int, tmp_path: Path):
     xml_legacy = "<parameters><kernel>single_ion</kernel><Aa>184.0</Aa></parameters>"
     core_transport_legacy = run_facit_ids(equilibrium, core_profiles, code_parameters=xml_legacy)
     assert str(core_transport_legacy.code.name) == "FACIT"
-    assert len(core_transport_legacy.model) == 4
+    assert len(core_transport_legacy.model) == 1
 
     # Also verify IMAS HDF5 DB roundtrip via run_facit_db
     in_uri = f"imas:hdf5?path={tmp_path / 'in'}"
@@ -194,11 +195,10 @@ def test_imas_muscle3_dd3_and_dd4(dd_major: int):
         equilibrium, core_profiles, code_parameters=DEFAULT_CODE_PARAMETERS_PATH
     )
 
-    assert len(core_transport_muscle3.model) == 4
-    for m_idx in range(4):
-        d_dir = np.asarray(core_transport_direct.model[m_idx].profiles_1d[0].ion[0].particles.d, dtype=float)
-        d_m3 = np.asarray(core_transport_muscle3.model[m_idx].profiles_1d[0].ion[0].particles.d, dtype=float)
-        v_dir = np.asarray(core_transport_direct.model[m_idx].profiles_1d[0].ion[0].particles.v, dtype=float)
-        v_m3 = np.asarray(core_transport_muscle3.model[m_idx].profiles_1d[0].ion[0].particles.v, dtype=float)
-        np.testing.assert_allclose(d_m3, d_dir, rtol=1e-12)
-        np.testing.assert_allclose(v_m3, v_dir, rtol=1e-12)
+    assert len(core_transport_muscle3.model) == 1
+    d_dir = np.asarray(core_transport_direct.model[0].profiles_1d[0].ion[0].particles.d, dtype=float)
+    d_m3 = np.asarray(core_transport_muscle3.model[0].profiles_1d[0].ion[0].particles.d, dtype=float)
+    v_dir = np.asarray(core_transport_direct.model[0].profiles_1d[0].ion[0].particles.v, dtype=float)
+    v_m3 = np.asarray(core_transport_muscle3.model[0].profiles_1d[0].ion[0].particles.v, dtype=float)
+    np.testing.assert_allclose(d_m3, d_dir, rtol=1e-12)
+    np.testing.assert_allclose(v_m3, v_dir, rtol=1e-12)

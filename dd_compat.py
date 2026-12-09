@@ -1,8 +1,7 @@
 """Data Dictionary compatibility layer (DD 3.x and DD 4.x) for FACIT.
 
-Python counterpart of ``fortran_src/dd_compat.h``, following the ITER IMAS
-compatibility conventions used in PION (``dd_compat.py``) and TORBEAM
-(``tests/test_imas/dd_compat.py``).
+Follows the ITER IMAS compatibility conventions used in PION (``dd_compat.py``)
+and TORBEAM (``tests/test_imas/dd_compat.py``).
 
 Key design properties:
 - **Zero IMAS import at module load**: pure-Python FACIT users without IMAS
@@ -62,7 +61,7 @@ def parse_dd_version(dd_version: str | None = None) -> tuple[str | None, int, in
 DD_VERSION, DD_MAJOR, DD_MINOR = parse_dd_version()
 DD3: bool = DD_MAJOR < 4
 
-# Component names (matching fortran_src/dd_compat.h)
+# Component names
 B_FIELD_PHI: str = "b_field_phi" if (DD_MAJOR >= 4 or (DD_MAJOR == 3 and DD_MINOR >= 42)) else "b_field_tor"
 ION_NAME: str = "name" if (DD_MAJOR >= 4 or (DD_MAJOR == 3 and DD_MINOR >= 42)) else "label"
 PSI_MAGNETIC_AXIS: str = "psi_magnetic_axis" if DD_MAJOR >= 4 else "psi_axis"
