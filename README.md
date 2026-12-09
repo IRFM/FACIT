@@ -13,17 +13,18 @@ References to be cited when using FACIT :
 ## Repository Architecture
 
 - **Fortran solver (`fortran_src/`):**
-  - `constants.f90`, `facit.f90` — collisional impurity transport & poloidal asymmetry kernel, compiled into `facitpy*.so` via `f2py`.
-  - `build_facitpy.sh` — portable `gfortran` + `f2py` build script (auto-detects `-lflexiblas` vs `-llapack -lblas`).
+  - `constants.f90`, `facit_mi.f90` — actively maintained **multi-ion** collisional impurity transport & poloidal asymmetry kernel (`develop` branch), compiled into `facitpy_mi*.so` via `f2py` (**default kernel**).
+  - `facit.f90` — legacy single-ion kernel compiled into `facitpy*.so` for optional comparison (`<kernel>single_ion</kernel>`).
+  - `build_facitpy.sh` — portable `gfortran`/`ifx` + `f2py` build script (builds both `facitpy_mi*.so` and `facitpy*.so`; auto-detects FlexiBLAS/MKL/LAPACK and NumPy 1 distutils vs NumPy 2 meson).
   - `dd_compat.h` — Fortran/fpp IMAS DD 3.42.x vs DD 4.x compatibility macros.
 - **IMAS DD3/DD4 compatibility (`dd_compat.py`):**
   - Python counterpart of `fortran_src/dd_compat.h` (handles `b_field_phi`/`b_field_tor`, `psi_magnetic_axis`/`psi_axis`, `ion.name`/`label`, `element.z_n` `int` in DD4 vs `float` in DD3, `grid_v`, `to_running_dd`, `get_slice`, and both `imas-python` & `IMAS-AL-Python`).
   - Uses lazy IMAS imports so pure-Python users do not need IMAS installed.
 - **Python interfaces (`python_src/`):**
-  - `facit_runner.py` — pure-Python interface (`run_facit_profiles`), **no IMAS and no MUSCLE3 required**.
+  - `facit_runner.py` — pure-Python interface (`run_facit_profiles`), **no IMAS and no MUSCLE3 required** (defaults to `kernel="multi_ion"` using `facit_mi.f90`; optional `kernel="single_ion"`).
   - `facit_imas.py` — strict IMAS actor interface: takes **only** `(equilibrium, core_profiles, code_parameters)` and returns **only** `core_transport` IDS (plus HDF5/DB CLI `run_facit_db`), **supports DD 3.42.x & DD 4.x without MUSCLE3**.
   - `facit_muscle3.py` — persistent MUSCLE3 actor (`FacitMuscle3Actor`, `M3FLAG=1`), workflow component, and `run_facit_ids_via_muscle3` helper exchanging **only serialized IDSs + XML `code_parameters`**.
-- **XML code parameters:** `input/input_facit.xml` (`Aa`, `nth`, `pol_asym`, `full_geom`, `solution`, `use_rotation`).
+- **XML code parameters:** `input/input_facit.xml` (`kernel`, `Aa`, `nth`, `pol_asym`, `pol_asym_in`, `full_geom`, `use_rotation`).
 - **MUSCLE3 standalone workflow:** `coupling.ymmsl` and `./run_muscle`.
 - **Self-contained test suite:** `tests/test_facit.py`.
 
@@ -42,7 +43,7 @@ core_transport = run_facit_ids(equilibrium, core_profiles, code_parameters="inpu
 |---|---|---|---|
 | **`equilibrium`** | IMAS IDS | `time`, `vacuum_toroidal_field.b0`, `time_slice[*].boundary.{geometric_axis.r, minor_radius}`, `time_slice[*].global_quantities.magnetic_axis.{r, b_field_phi}`, `time_slice[*].profiles_1d.{rho_tor_norm, psi, q, f}` | `b_field_phi` (DD ≥ 3.42; fallback `b_field_tor` for DD < 3.42) |
 | **`core_profiles`** | IMAS IDS | `time`, `profiles_1d[0].time`, `profiles_1d[0].grid.rho_tor_norm`, `profiles_1d[0].electrons.{temperature, density}`, `profiles_1d[0].t_i_average`, `profiles_1d[0].ion[*].{density \| density_thermal, temperature, z_ion, element[0].{a, z_n}, velocity.toroidal}` | `ion.name` (DD ≥ 3.42; fallback `ion.label`); `Te`/`Ti` in eV, `Ne`/`Ni` in $\text{m}^{-3}$ |
-| **`code_parameters`** | XML file/string (`input/input_facit.xml`) | `<Aa>`, `<nth>`, `<pol_asym>`, `<full_geom>`, `<solution>`, `<use_rotation>` | Passed via `--code-parameters` (CLI) or `facit.code_parameters` (`coupling.ymmsl`) |
+| **`code_parameters`** | XML file/string (`input/input_facit.xml`) | `<kernel>` (`multi_ion` default / `single_ion`), `<Aa>`, `<nth>`, `<pol_asym>`, `<pol_asym_in>`, `<full_geom>`, `<use_rotation>` | Passed via `--code-parameters` (CLI) or `facit.code_parameters` (`coupling.ymmsl`); `facit_mi` fixes `solution = 2` internally |
 
 ### Output
 | Output | Type | Fields written | Notes (DD 3.42 vs DD 4) |

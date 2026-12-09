@@ -43,11 +43,13 @@ def load_code_parameters(code_parameters: str | Path | None = None) -> tuple[dic
     Returns ``(params_dict, xml_text)``.
     """
     defaults: dict[str, Any] = {
+        "kernel": "multi_ion",
         "Aa": 184.0,
         "nth": 33,
         "pol_asym": True,
+        "pol_asym_in": False,
         "full_geom": False,
-        "solution": 3,
+        "solution": 2,
         "use_rotation": None,
     }
     xml_text = ""
@@ -72,12 +74,16 @@ def load_code_parameters(code_parameters: str | Path | None = None) -> tuple[dic
             el = root.find(name)
             return el.text.strip() if (el is not None and el.text is not None) else None
 
+        if _tag("kernel") is not None:
+            defaults["kernel"] = str(_tag("kernel")).strip().lower()
         if _tag("Aa") is not None:
             defaults["Aa"] = float(_tag("Aa"))  # type: ignore[arg-type]
         if _tag("nth") is not None:
             defaults["nth"] = int(float(_tag("nth")))  # type: ignore[arg-type]
         if _tag("pol_asym") is not None:
             defaults["pol_asym"] = bool(int(float(_tag("pol_asym"))))  # type: ignore[arg-type]
+        if _tag("pol_asym_in") is not None:
+            defaults["pol_asym_in"] = bool(int(float(_tag("pol_asym_in"))))  # type: ignore[arg-type]
         if _tag("full_geom") is not None:
             defaults["full_geom"] = bool(int(float(_tag("full_geom"))))  # type: ignore[arg-type]
         if _tag("solution") is not None:
@@ -259,6 +265,7 @@ def run_facit_ids(
             vth = np.sqrt(2.0 * _E_CHARGE * Ti / (ion_a[0] * _M_PROTON))
             Machi = np.clip(np.abs(vtor) / np.maximum(vth, 1e3), 0.0, 0.8)
 
+    kernel_name = str(params["kernel"])
     res = run_facit_profiles(
         x=xli,
         Te=Te,
@@ -277,17 +284,21 @@ def run_facit_ids(
         Aa=Aa,
         nth=nth,
         pol_asym=bool(params["pol_asym"]),
+        pol_asym_in=bool(params["pol_asym_in"]),
         full_geom=bool(params["full_geom"]),
-        solution=int(params["solution"]),
         use_rotation=params["use_rotation"],
+        kernel=kernel_name,
+        solution=int(params["solution"]),
         t_val=time_slice_val,
     )
 
     # Populate IMAS core_transport IDS ONLY (DD 3.42.x or DD 4.x via dd_compat)
     core_transport = dd_compat.make_ids("core_transport", dd_version=ver_str)
     core_transport.ids_properties.homogeneous_time = 1
-    core_transport.ids_properties.comment = f"FACIT collisional impurity transport (DD {ver_str or 'default'})"
-    core_transport.code.name = "FACIT"
+    core_transport.ids_properties.comment = (
+        f"FACIT ({kernel_name}) collisional impurity transport (DD {ver_str or 'default'})"
+    )
+    core_transport.code.name = "FACIT_MI" if kernel_name == "multi_ion" else "FACIT"
     core_transport.code.repository = "https://github.com/IRFM/FACIT"
     if xml_text:
         core_transport.code.parameters = xml_text

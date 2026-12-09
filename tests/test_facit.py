@@ -109,13 +109,19 @@ def _resolve_test_dd(dd_major_target: int) -> str | None:
 
 
 def test_pure_python_no_imas_no_muscle3():
-    """Mode 1: Pure Python FACIT run with zero IMAS and zero MUSCLE3 dependency."""
+    """Mode 1: Pure Python FACIT run (multi-ion facit_mi default + legacy single-ion)."""
     p = _make_sample_profiles()
-    res = run_facit_profiles(**p, Aa=184.0, t_val=50.0)
-    assert res["backend"] == "Pure Python (facitpy)"
-    assert res["Da"].shape == (21,)
-    assert np.all(np.isfinite(res["Da"])) and np.all(res["Da"] > 0.0)
-    assert np.all(np.isfinite(res["Vconv"]))
+    res_mi = run_facit_profiles(**p, Aa=184.0, t_val=50.0)
+    assert res_mi["kernel"] == "multi_ion"
+    assert res_mi["Da"].shape == (21,)
+    assert np.all(np.isfinite(res_mi["Da"])) and np.all(res_mi["Da"] > 0.0)
+    assert np.all(np.isfinite(res_mi["Vconv"]))
+
+    # Optional legacy single-ion kernel
+    res_legacy = run_facit_profiles(**p, Aa=184.0, t_val=50.0, kernel="single_ion")
+    assert res_legacy["kernel"] == "single_ion"
+    assert res_legacy["Da"].shape == (21,)
+    assert np.all(np.isfinite(res_legacy["Da"])) and np.all(res_legacy["Da"] > 0.0)
 
 
 @pytest.mark.parametrize("dd_major", [3, 4])
@@ -131,6 +137,7 @@ def test_imas_direct_dd3_and_dd4(dd_major: int, tmp_path: Path):
     equilibrium, core_profiles = _make_sample_ids(dd_version)
     core_transport = run_facit_ids(equilibrium, core_profiles, code_parameters=DEFAULT_CODE_PARAMETERS_PATH)
     # Strictly returns ONLY core_transport IDS with 4 neoclassical models (Total, PS, BP, CL)
+    assert str(core_transport.code.name) == "FACIT_MI"
     assert len(core_transport.model) == 4
     assert "<parameters>" in str(core_transport.code.parameters)
     imp = core_transport.model[0].profiles_1d[0].ion[0]
@@ -138,6 +145,12 @@ def test_imas_direct_dd3_and_dd4(dd_major: int, tmp_path: Path):
     va = np.asarray(imp.particles.v, dtype=float)
     assert da.shape == (21,) and np.all(np.isfinite(da)) and np.all(da > 0.0)
     assert va.shape == (21,) and np.all(np.isfinite(va))
+
+    # Optional legacy single_ion selection via XML code_parameters
+    xml_legacy = "<parameters><kernel>single_ion</kernel><Aa>184.0</Aa></parameters>"
+    core_transport_legacy = run_facit_ids(equilibrium, core_profiles, code_parameters=xml_legacy)
+    assert str(core_transport_legacy.code.name) == "FACIT"
+    assert len(core_transport_legacy.model) == 4
 
     # Also verify IMAS HDF5 DB roundtrip via run_facit_db
     in_uri = f"imas:hdf5?path={tmp_path / 'in'}"
