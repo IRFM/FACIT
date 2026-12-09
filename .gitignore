@@ -1,0 +1,10 @@
+*.so
+*.o
+*.mod
+*.a
+__pycache__/
+*.py[cod]
+.pytest_cache/
+muscle3_manager.log
+performance.sqlite
+run_*/

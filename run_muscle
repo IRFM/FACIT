@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Run FACIT as a standalone MUSCLE3 workflow (mirrors ITER PION ./run_muscle).
+#
+# Usage:
+#   FACIT_INPUT_URI="imas:hdf5?path=/path/to/in" \
+#   FACIT_OUTPUT_URI="imas:hdf5?path=/path/to/out" \
+#   IMAS_VERSION="4.1.0" ./run_muscle
+
+set -u
+cd "$(dirname "$0")" || exit 1
+
+if ! ls fortran_src/facitpy*.so >/dev/null 2>&1; then
+    echo "ERROR: facitpy extension not found in fortran_src/. Run ./fortran_src/build_facitpy.sh first." >&2
+    exit 1
+fi
+
+export M3FLAG=1
+REPO_DIR="$(pwd -P)"
+RUN_DIR="${FACIT_RUN_DIR:-/tmp/facit_run_muscle_$(date +%Y%m%d_%H%M%S)}"
+mkdir -p "$RUN_DIR" || exit 1
+RUN_DIR="$(cd "$RUN_DIR" && pwd -P)"
+
+sed "s#\.\./\.\./\.\./\.\./#${REPO_DIR}/#g" coupling.ymmsl > "${RUN_DIR}/coupling.ymmsl"
+echo "FACIT MUSCLE3 run directory: ${RUN_DIR}"
+muscle_manager --start-all --run-dir "${RUN_DIR}" "${RUN_DIR}/coupling.ymmsl"
+rc=$?
+echo "MUSCLE3 manager finished with exit code $rc"
+exit $rc

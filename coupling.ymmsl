@@ -1,0 +1,43 @@
+ymmsl_version: v0.1
+
+# FACIT standalone MUSCLE3 workflow (run via ./run_muscle from the FACIT repository root).
+# Follows the ITER PION coupling.ymmsl convention:
+#   - workflow: reads FACIT_INPUT_URI (equilibrium + core_profiles), sends to facit,
+#               writes received core_transport to FACIT_OUTPUT_URI.
+#   - facit:    persistent FACIT actor supporting both IMAS DD 3.42.x and DD 4.x via dd_compat.py.
+
+model:
+  name: facit_standalone_workflow
+  components:
+    workflow:
+      implementation: workflow
+      ports:
+        o_i: [equilibrium_out, core_profiles_out]
+        s: [core_transport_in]
+    facit:
+      implementation: facit
+      ports:
+        f_init: [equilibrium_in, core_profiles_in]
+        o_f: [core_transport_out]
+  conduits:
+    workflow.equilibrium_out: facit.equilibrium_in
+    workflow.core_profiles_out: facit.core_profiles_in
+    facit.core_transport_out: workflow.core_transport_in
+
+settings:
+  facit.Aa: 184.0
+  facit.time_idx: 0
+
+resources:
+  workflow:
+    threads: 1
+  facit:
+    threads: 1
+
+implementations:
+  workflow:
+    executable: python3
+    args: ../../../../python_src/facit_muscle3.py --role workflow
+  facit:
+    executable: python3
+    args: ../../../../python_src/facit_muscle3.py --role actor
