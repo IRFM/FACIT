@@ -1,9 +1,9 @@
 """Self-sufficient FACIT test suite covering all 4 execution combinations:
 
 1. Pure Python (NO IMAS, NO MUSCLE3)
-2. IMAS DD 3.42.0 (NO MUSCLE3)
-3. IMAS DD 4.x (NO MUSCLE3)
-4. IMAS + MUSCLE3 (BOTH DD 3.42.0 AND DD 4.x, verifying bit-exact match with direct IMAS)
+2. IMAS DD 3.42.x (NO MUSCLE3) — strictly IDSs + XML code_parameters -> core_transport IDS
+3. IMAS DD 4.x (NO MUSCLE3) — strictly IDSs + XML code_parameters -> core_transport IDS
+4. IMAS + MUSCLE3 (BOTH DD 3.42.x AND DD 4.x, strictly IDSs + XML code_parameters, bit-exact match)
 """
 
 from __future__ import annotations
@@ -45,40 +45,40 @@ def _make_sample_ids(dd_version: str):
     x = p["x"]
     is_dd4 = dd_compat.is_dd4(dd_version)
 
-    eq = dd_compat.make_ids("equilibrium", dd_version=dd_version)
-    eq.ids_properties.homogeneous_time = 1
-    eq.time = np.array([50.0])
-    eq.vacuum_toroidal_field.r0 = float(p["R0"])
-    eq.vacuum_toroidal_field.b0 = np.array([float(p["B0"])])
-    eq.time_slice.resize(1)
-    ts = eq.time_slice[0]
-    ts.time = 50.0
-    ts.boundary.geometric_axis.r = float(p["R0"])
-    ts.boundary.minor_radius = float(p["a0"])
-    ts.global_quantities.magnetic_axis.r = float(p["R0"])
-    if hasattr(ts.global_quantities.magnetic_axis, "b_field_phi"):
-        ts.global_quantities.magnetic_axis.b_field_phi = float(p["B0"])
-    elif hasattr(ts.global_quantities.magnetic_axis, "b_field_tor"):
-        ts.global_quantities.magnetic_axis.b_field_tor = float(p["B0"])
-    ts.profiles_1d.psi = p["psi"].copy()
-    ts.profiles_1d.rho_tor_norm = x.copy()
-    ts.profiles_1d.q = p["q"].copy()
-    ts.profiles_1d.f = np.full_like(x, float(p["R0"]) * float(p["B0"]))
+    equilibrium = dd_compat.make_ids("equilibrium", dd_version=dd_version)
+    equilibrium.ids_properties.homogeneous_time = 1
+    equilibrium.time = np.array([50.0])
+    equilibrium.vacuum_toroidal_field.r0 = float(p["R0"])
+    equilibrium.vacuum_toroidal_field.b0 = np.array([float(p["B0"])])
+    equilibrium.time_slice.resize(1)
+    equilibrium_slice = equilibrium.time_slice[0]
+    equilibrium_slice.time = 50.0
+    equilibrium_slice.boundary.geometric_axis.r = float(p["R0"])
+    equilibrium_slice.boundary.minor_radius = float(p["a0"])
+    equilibrium_slice.global_quantities.magnetic_axis.r = float(p["R0"])
+    if hasattr(equilibrium_slice.global_quantities.magnetic_axis, "b_field_phi"):
+        equilibrium_slice.global_quantities.magnetic_axis.b_field_phi = float(p["B0"])
+    elif hasattr(equilibrium_slice.global_quantities.magnetic_axis, "b_field_tor"):
+        equilibrium_slice.global_quantities.magnetic_axis.b_field_tor = float(p["B0"])
+    equilibrium_slice.profiles_1d.psi = p["psi"].copy()
+    equilibrium_slice.profiles_1d.rho_tor_norm = x.copy()
+    equilibrium_slice.profiles_1d.q = p["q"].copy()
+    equilibrium_slice.profiles_1d.f = np.full_like(x, float(p["R0"]) * float(p["B0"]))
 
-    cp = dd_compat.make_ids("core_profiles", dd_version=dd_version)
-    cp.ids_properties.homogeneous_time = 1
-    cp.time = np.array([50.0])
-    cp.profiles_1d.resize(1)
-    p1 = cp.profiles_1d[0]
-    p1.time = 50.0
-    p1.grid.rho_tor_norm = x.copy()
-    p1.grid.psi = p["psi"].copy()
-    p1.electrons.temperature = p["Te"].copy()
-    p1.electrons.density = p["Ne"].copy()
-    p1.t_i_average = p["Ti"].copy()
-    p1.ion.resize(2)
+    core_profiles = dd_compat.make_ids("core_profiles", dd_version=dd_version)
+    core_profiles.ids_properties.homogeneous_time = 1
+    core_profiles.time = np.array([50.0])
+    core_profiles.profiles_1d.resize(1)
+    profiles_1d = core_profiles.profiles_1d[0]
+    profiles_1d.time = 50.0
+    profiles_1d.grid.rho_tor_norm = x.copy()
+    profiles_1d.grid.psi = p["psi"].copy()
+    profiles_1d.electrons.temperature = p["Te"].copy()
+    profiles_1d.electrons.density = p["Ne"].copy()
+    profiles_1d.t_i_average = p["Ti"].copy()
+    profiles_1d.ion.resize(2)
     for idx, (lbl, a_v) in enumerate((("D", 2.0), ("T", 3.0))):
-        ion = p1.ion[idx]
+        ion = profiles_1d.ion[idx]
         dd_compat.set_ion_name(ion, lbl, dd_version=dd_version)
         ion.element.resize(1)
         ion.element[0].a = a_v
@@ -86,7 +86,7 @@ def _make_sample_ids(dd_version: str):
         ion.z_ion = 1.0
         ion.density = p["Ni"][:, idx].copy()
         ion.temperature = p["Ti"].copy()
-    return eq, cp
+    return equilibrium, core_profiles
 
 
 def _resolve_test_dd(dd_major_target: int) -> str | None:
@@ -102,7 +102,6 @@ def _resolve_test_dd(dd_major_target: int) -> str | None:
             except Exception:
                 ver_def, maj_def, _ = dd_compat.parse_dd_version(None)
                 return ver_def if maj_def == dd_major_target else None
-        # EasyBuild IMAS-AL-Python supports one compiled DD per module load
         ver_cur, maj_cur, _ = dd_compat.parse_dd_version(None)
         return ver_cur if maj_cur == dd_major_target else None
     except Exception:
@@ -121,22 +120,24 @@ def test_pure_python_no_imas_no_muscle3():
 
 @pytest.mark.parametrize("dd_major", [3, 4])
 def test_imas_direct_dd3_and_dd4(dd_major: int, tmp_path: Path):
-    """Modes 2 & 3: Direct IMAS IDS (DD 3.42.x and DD 4.x), without MUSCLE3."""
+    """Modes 2 & 3: Direct IMAS IDS (DD 3.42.x and DD 4.x), strictly IDSs + XML code_parameters."""
     imas = pytest.importorskip("imas")
     dd_version = _resolve_test_dd(dd_major)
     if dd_version is None:
         pytest.skip(f"IMAS DD {dd_major}.x not active in this Python environment")
 
-    from facit_imas import run_facit_db, run_facit_ids
+    from facit_imas import DEFAULT_CODE_PARAMETERS_PATH, run_facit_db, run_facit_ids
 
-    eq, cp = _make_sample_ids(dd_version)
-    ct, res = run_facit_ids(eq, cp, time_idx=0, dd_version=dd_version, Aa=184.0)
-    assert np.all(np.isfinite(res["Da"])) and np.all(res["Da"] > 0.0)
-    assert len(ct.model) == 1
-    assert len(ct.model[0].profiles_1d) == 1
-    imp = ct.model[0].profiles_1d[0].ion[0]
-    np.testing.assert_allclose(np.asarray(imp.particles.d, dtype=float), res["Da"])
-    np.testing.assert_allclose(np.asarray(imp.particles.v, dtype=float), res["Vconv"])
+    equilibrium, core_profiles = _make_sample_ids(dd_version)
+    core_transport = run_facit_ids(equilibrium, core_profiles, code_parameters=DEFAULT_CODE_PARAMETERS_PATH)
+    # Strictly returns ONLY core_transport IDS with 4 neoclassical models (Total, PS, BP, CL)
+    assert len(core_transport.model) == 4
+    assert "<parameters>" in str(core_transport.code.parameters)
+    imp = core_transport.model[0].profiles_1d[0].ion[0]
+    da = np.asarray(imp.particles.d, dtype=float)
+    va = np.asarray(imp.particles.v, dtype=float)
+    assert da.shape == (21,) and np.all(np.isfinite(da)) and np.all(da > 0.0)
+    assert va.shape == (21,) and np.all(np.isfinite(va))
 
     # Also verify IMAS HDF5 DB roundtrip via run_facit_db
     in_uri = f"imas:hdf5?path={tmp_path / 'in'}"
@@ -145,18 +146,25 @@ def test_imas_direct_dd3_and_dd4(dd_major: int, tmp_path: Path):
     (tmp_path / "out").mkdir()
     db_in = imas.DBEntry(in_uri, "w")
     try:
-        db_in.put(eq)
-        db_in.put(cp)
+        db_in.put(equilibrium)
+        db_in.put(core_profiles)
     finally:
         db_in.close()
 
-    res_db = run_facit_db(in_uri, out_uri, time_val=50.0, dd_version=dd_version, Aa=184.0)
-    np.testing.assert_allclose(res_db["Da"], res["Da"], rtol=1e-12)
+    core_transport_db = run_facit_db(
+        in_uri,
+        out_uri,
+        time_val=50.0,
+        code_parameters=DEFAULT_CODE_PARAMETERS_PATH,
+        dd_version=dd_version,
+    )
+    da_db = np.asarray(core_transport_db.model[0].profiles_1d[0].ion[0].particles.d, dtype=float)
+    np.testing.assert_allclose(da_db, da, rtol=1e-12)
 
 
 @pytest.mark.parametrize("dd_major", [3, 4])
 def test_imas_muscle3_dd3_and_dd4(dd_major: int):
-    """Mode 4: Real MUSCLE3 binary IMAS IDS coupling (DD 3.42.x and DD 4.x)."""
+    """Mode 4: Real MUSCLE3 binary IMAS IDS coupling (DD 3.42.x & DD 4.x), strictly IDSs + XML."""
     pytest.importorskip("imas")
     pytest.importorskip("libmuscle")
     pytest.importorskip("ymmsl")
@@ -164,18 +172,20 @@ def test_imas_muscle3_dd3_and_dd4(dd_major: int):
     if dd_version is None:
         pytest.skip(f"IMAS DD {dd_major}.x not active in this Python environment")
 
-    from facit_imas import run_facit_ids
+    from facit_imas import DEFAULT_CODE_PARAMETERS_PATH, run_facit_ids
     from facit_muscle3 import run_facit_ids_via_muscle3
 
-    eq, cp = _make_sample_ids(dd_version)
-    _, res_direct = run_facit_ids(eq, cp, time_idx=0, dd_version=dd_version, Aa=184.0)
-    ct_m3, res_m3 = run_facit_ids_via_muscle3(eq, cp, time_idx=0, dd_version=dd_version, Aa=184.0)
-
-    assert "MUSCLE3" in res_m3["backend"]
-    np.testing.assert_allclose(res_m3["Da"], res_direct["Da"], rtol=1e-12)
-    np.testing.assert_allclose(res_m3["Vconv"], res_direct["Vconv"], rtol=1e-12)
-    np.testing.assert_allclose(
-        np.asarray(ct_m3.model[0].profiles_1d[0].ion[0].particles.d, dtype=float),
-        res_direct["Da"],
-        rtol=1e-12,
+    equilibrium, core_profiles = _make_sample_ids(dd_version)
+    core_transport_direct = run_facit_ids(equilibrium, core_profiles, code_parameters=DEFAULT_CODE_PARAMETERS_PATH)
+    core_transport_muscle3 = run_facit_ids_via_muscle3(
+        equilibrium, core_profiles, code_parameters=DEFAULT_CODE_PARAMETERS_PATH
     )
+
+    assert len(core_transport_muscle3.model) == 4
+    for m_idx in range(4):
+        d_dir = np.asarray(core_transport_direct.model[m_idx].profiles_1d[0].ion[0].particles.d, dtype=float)
+        d_m3 = np.asarray(core_transport_muscle3.model[m_idx].profiles_1d[0].ion[0].particles.d, dtype=float)
+        v_dir = np.asarray(core_transport_direct.model[m_idx].profiles_1d[0].ion[0].particles.v, dtype=float)
+        v_m3 = np.asarray(core_transport_muscle3.model[m_idx].profiles_1d[0].ion[0].particles.v, dtype=float)
+        np.testing.assert_allclose(d_m3, d_dir, rtol=1e-12)
+        np.testing.assert_allclose(v_m3, v_dir, rtol=1e-12)

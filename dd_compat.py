@@ -39,9 +39,9 @@ def parse_dd_version(dd_version: str | None = None) -> tuple[str | None, int, in
                 if m:
                     ver = m.group(1)
                 elif hasattr(imas, "core_transport"):
-                    ct0 = imas.core_transport()
-                    if hasattr(ct0, "read_data_dictionary_version"):
-                        ver = str(ct0.read_data_dictionary_version())
+                    core_transport_probe = imas.core_transport()
+                    if hasattr(core_transport_probe, "read_data_dictionary_version"):
+                        ver = str(core_transport_probe.read_data_dictionary_version())
         except Exception:
             ver = None
     if not ver:

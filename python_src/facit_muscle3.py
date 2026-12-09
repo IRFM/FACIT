@@ -1,34 +1,23 @@
 """Self-sufficient MUSCLE3 actor and workflow driver for FACIT (DD 3.42.x & DD 4.x).
 
-Follows the ITER MUSCLE3 actor pattern used in PION (``run_pion.py`` + ``coupling.ymmsl``):
-
-- **Actor role** (``python3 python_src/facit_muscle3.py --role actor`` or ``M3FLAG=1``):
-  Receives serialized IMAS ``equilibrium`` + ``core_profiles`` IDSs on ``F_INIT`` ports
-  (``equilibrium_in``, ``core_profiles_in``), runs FACIT via :func:`facit_imas.run_facit_ids`
-  using ``dd_compat.py`` (supporting both DD 3.x and DD 4.x), and sends serialized
-  ``core_transport`` on ``O_F`` port ``core_transport_out``.
-- **Workflow role** (``python3 python_src/facit_muscle3.py --role workflow``):
-  Used by FACIT's standalone ``coupling.ymmsl`` / ``./run_muscle`` script to read
-  ``$FACIT_INPUT_URI``, exchange IDSs over MUSCLE3 conduits with the ``facit`` actor,
-  and write ``core_transport`` to ``$FACIT_OUTPUT_URI``.
-- **Programmatic helper** (:func:`run_facit_ids_via_muscle3`):
-  Runs an isolated 2-component MUSCLE3 simulation in a clean subprocess so external
-  callers (such as METIS) can couple to FACIT via MUSCLE3 without ``os.chdir`` or
-  ``fork()``-after-threads hazards.
+Strictly obeys the IMAS / MUSCLE3 actor contract:
+- Exchanges **ONLY serialized IMAS IDSs** over MUSCLE3 ports:
+  ``F_INIT: [equilibrium_in, core_profiles_in]`` -> ``O_F: [core_transport_out]``.
+- Configuration is passed **ONLY via the XML ``code_parameters`` file**
+  (MUSCLE3 setting ``code_parameters``, mirroring ``pion.code_parameters`` in
+  ``~/public/git/pion/coupling.ymmsl``).
+- Zero out-of-band pickle files or non-IDS data channels.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
-import pickle
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 from typing import Any
-
-import numpy as np
 
 _THIS_DIR = Path(__file__).resolve().parent
 _FACIT_ROOT = _THIS_DIR.parent
@@ -37,15 +26,14 @@ for _p in (str(_FACIT_ROOT), str(_THIS_DIR)):
         sys.path.insert(0, _p)
 
 import dd_compat  # noqa: E402
-from facit_imas import run_facit_ids  # noqa: E402
+from facit_imas import DEFAULT_CODE_PARAMETERS_PATH, run_facit_ids  # noqa: E402
 
 
 class FacitMuscle3Actor:
-    """Persistent MUSCLE3 actor wrapping FACIT over binary IMAS IDSs (DD3 & DD4)."""
+    """Persistent MUSCLE3 actor wrapping FACIT strictly over binary IMAS IDSs + XML code_parameters."""
 
-    def __init__(self, *, dd_version: str | None = None, Aa: float = 184.0) -> None:
-        self.dd_version = dd_version
-        self.Aa = float(Aa)
+    def __init__(self, *, code_parameters: str | Path | None = None) -> None:
+        self.code_parameters = str(code_parameters) if code_parameters else str(DEFAULT_CODE_PARAMETERS_PATH)
 
     def run(self) -> None:
         from libmuscle import KEEPS_NO_STATE_FOR_NEXT_USE, Instance, Message
@@ -60,34 +48,27 @@ class FacitMuscle3Actor:
         )
 
         while instance.reuse_instance():
-            dd_ver = self.dd_version
+            xml_param = self.code_parameters
             try:
-                s_dd = instance.get_setting("dd_version", "str")
-                if s_dd:
-                    dd_ver = str(s_dd)
-            except KeyError:
-                pass
-            aa_val = self.Aa
-            try:
-                aa_val = float(instance.get_setting("Aa", "float"))
-            except KeyError:
-                pass
-            t_idx = 0
-            try:
-                t_idx = int(instance.get_setting("time_idx", "int"))
+                setting_cp = instance.get_setting("code_parameters", "str")
+                if setting_cp:
+                    xml_param = str(setting_cp)
             except KeyError:
                 pass
 
-            eq_msg = instance.receive("equilibrium_in")
-            cp_msg = instance.receive("core_profiles_in")
+            equilibrium_msg = instance.receive("equilibrium_in")
+            core_profiles_msg = instance.receive("core_profiles_in")
 
-            eq = dd_compat.make_ids("equilibrium", dd_version=dd_ver)
-            eq.deserialize(eq_msg.data)
-            cp = dd_compat.make_ids("core_profiles", dd_version=dd_ver)
-            cp.deserialize(cp_msg.data)
+            equilibrium = dd_compat.make_ids("equilibrium")
+            equilibrium.deserialize(equilibrium_msg.data)
+            core_profiles = dd_compat.make_ids("core_profiles")
+            core_profiles.deserialize(core_profiles_msg.data)
 
-            ct, _ = run_facit_ids(eq, cp, time_idx=t_idx, dd_version=dd_ver, Aa=aa_val)
-            instance.send("core_transport_out", Message(eq_msg.timestamp, data=ct.serialize()))
+            core_transport = run_facit_ids(equilibrium, core_profiles, code_parameters=xml_param)
+            instance.send(
+                "core_transport_out",
+                Message(equilibrium_msg.timestamp, data=core_transport.serialize()),
+            )
 
 
 def run_workflow_component(
@@ -95,14 +76,12 @@ def run_workflow_component(
     out_uri: str,
     *,
     time_val: float | None = None,
-    dd_version: str | None = None,
 ) -> None:
     """MUSCLE3 workflow driver component for FACIT's standalone ``coupling.ymmsl``."""
     import imas
     from libmuscle import Instance, Message
     from ymmsl import Operator
 
-    ver_str, _, _ = dd_compat.parse_dd_version(dd_version)
     instance = Instance(
         {
             Operator.O_I: ["equilibrium_out", "core_profiles_out"],
@@ -113,25 +92,26 @@ def run_workflow_component(
         db_in = imas.DBEntry(in_uri, "r")
         try:
             if time_val is not None:
-                eq = dd_compat.get_slice(db_in, "equilibrium", float(time_val), dd_version=ver_str)
-                cp = dd_compat.get_slice(db_in, "core_profiles", float(time_val), dd_version=ver_str)
+                t_req = float(time_val)
             else:
-                eq = dd_compat.to_running_dd(db_in.get("equilibrium"), dd_version=ver_str)
-                cp = dd_compat.to_running_dd(db_in.get("core_profiles"), dd_version=ver_str)
+                t_arr = dd_compat.time_array(db_in, "core_profiles")
+                t_req = float(t_arr[0]) if len(t_arr) > 0 else 0.0
+            equilibrium = dd_compat.get_slice(db_in, "equilibrium", t_req)
+            core_profiles = dd_compat.get_slice(db_in, "core_profiles", t_req)
         finally:
             db_in.close()
 
-        t_stamp = float(eq.time[0]) if len(eq.time) > 0 else 0.0
-        instance.send("equilibrium_out", Message(t_stamp, data=eq.serialize()))
-        instance.send("core_profiles_out", Message(t_stamp, data=cp.serialize()))
+        t_stamp = float(core_profiles.time[0]) if len(core_profiles.time) > 0 else t_req
+        instance.send("equilibrium_out", Message(t_stamp, data=equilibrium.serialize()))
+        instance.send("core_profiles_out", Message(t_stamp, data=core_profiles.serialize()))
 
-        ct_msg = instance.receive("core_transport_in")
-        ct = dd_compat.make_ids("core_transport", dd_version=ver_str)
-        ct.deserialize(ct_msg.data)
+        core_transport_msg = instance.receive("core_transport_in")
+        core_transport = dd_compat.make_ids("core_transport")
+        core_transport.deserialize(core_transport_msg.data)
 
         db_out = imas.DBEntry(out_uri, "w")
         try:
-            db_out.put(ct)
+            db_out.put(core_transport)
         finally:
             db_out.close()
 
@@ -139,34 +119,32 @@ def run_workflow_component(
 def run_facit_ids_via_muscle3(
     equilibrium: Any,
     core_profiles: Any,
-    *,
-    time_idx: int = 0,
-    dd_version: str | None = None,
-    Aa: float = 184.0,
-) -> tuple[Any, dict[str, Any]]:
+    code_parameters: str | Path | None = None,
+) -> Any:
     """Run FACIT through a real 2-component MUSCLE3 simulation in a clean subprocess.
 
-    Exchanges binary-serialized IMAS IDSs (``equilibrium`` + ``core_profiles`` ->
-    ``core_transport``) over real ``libmuscle`` conduits. Works with both DD 3.x and DD 4.x.
+    Exchanges **ONLY** binary-serialized IMAS IDSs (``equilibrium`` + ``core_profiles`` ->
+    ``core_transport``) over real ``libmuscle`` conduits + XML ``code_parameters`` via
+    MUSCLE3 ``Settings``. Returns **ONLY** the ``core_transport`` IDS.
     """
-    ver_str, _, _ = dd_compat.parse_dd_version(dd_version)
-    t_arr = np.asarray(getattr(core_profiles, "time", [0.0]), dtype=float).ravel()
-    ti = max(0, min(int(time_idx), max(0, t_arr.size - 1)))
-    t_val = float(t_arr[ti]) if t_arr.size > ti else 0.0
+    xml_path = str(code_parameters) if code_parameters is not None else str(DEFAULT_CODE_PARAMETERS_PATH)
+    t_val = float(core_profiles.time[0]) if len(getattr(core_profiles, "time", [])) > 0 else 0.0
+
+    meta = getattr(core_profiles, "metadata", None)
+    dd_ver = str(meta.version) if (meta is not None and getattr(meta, "version", None)) else None
 
     with tempfile.TemporaryDirectory(prefix="facit_m3_") as tmp:
         tmp_p = Path(tmp)
-        eq_bin = tmp_p / "equilibrium.bin"
-        cp_bin = tmp_p / "core_profiles.bin"
-        ct_bin = tmp_p / "core_transport.bin"
-        res_pkl = tmp_p / "facit_result.pkl"
-        eq_bin.write_bytes(equilibrium.serialize())
-        cp_bin.write_bytes(core_profiles.serialize())
+        equilibrium_bin = tmp_p / "equilibrium.bin"
+        core_profiles_bin = tmp_p / "core_profiles.bin"
+        core_transport_bin = tmp_p / "core_transport.bin"
+        equilibrium_bin.write_bytes(equilibrium.serialize())
+        core_profiles_bin.write_bytes(core_profiles.serialize())
 
         runner_py = tmp_p / "run_facit_m3.py"
         runner_py.write_text(
             f"""
-import pickle, sys
+import sys
 from pathlib import Path
 sys.path.insert(0, {str(_FACIT_ROOT)!r})
 sys.path.insert(0, {str(_THIS_DIR)!r})
@@ -178,14 +156,12 @@ from ymmsl import Component, Conduit, Configuration, Model, Operator, Ports, Set
 import dd_compat
 from facit_imas import run_facit_ids
 
-dd_ver = {ver_str!r}
-ti = {ti!r}
+dd_ver = {dd_ver!r}
 t_val = {t_val!r}
-Aa = {float(Aa)!r}
-eq_bytes = Path({str(eq_bin)!r}).read_bytes()
-cp_bytes = Path({str(cp_bin)!r}).read_bytes()
-ct_bin = Path({str(ct_bin)!r})
-res_pkl = Path({str(res_pkl)!r})
+xml_param = {xml_path!r}
+equilibrium_bytes = Path({str(equilibrium_bin)!r}).read_bytes()
+core_profiles_bytes = Path({str(core_profiles_bin)!r}).read_bytes()
+core_transport_bin = Path({str(core_transport_bin)!r})
 
 def _driver():
     inst = Instance({{
@@ -193,10 +169,10 @@ def _driver():
         Operator.S: ["core_transport_in"],
     }})
     while inst.reuse_instance():
-        inst.send("equilibrium_out", Message(t_val, data=eq_bytes))
-        inst.send("core_profiles_out", Message(t_val, data=cp_bytes))
-        ct_msg = inst.receive("core_transport_in")
-        ct_bin.write_bytes(bytes(ct_msg.data))
+        inst.send("equilibrium_out", Message(t_val, data=equilibrium_bytes))
+        inst.send("core_profiles_out", Message(t_val, data=core_profiles_bytes))
+        core_transport_msg = inst.receive("core_transport_in")
+        core_transport_bin.write_bytes(bytes(core_transport_msg.data))
 
 def _facit():
     inst = Instance(
@@ -207,16 +183,15 @@ def _facit():
         KEEPS_NO_STATE_FOR_NEXT_USE,
     )
     while inst.reuse_instance():
-        eq_msg = inst.receive("equilibrium_in")
-        cp_msg = inst.receive("core_profiles_in")
-        eq = dd_compat.make_ids("equilibrium", dd_version=dd_ver)
-        eq.deserialize(eq_msg.data)
-        cp = dd_compat.make_ids("core_profiles", dd_version=dd_ver)
-        cp.deserialize(cp_msg.data)
-        ct, res_d = run_facit_ids(eq, cp, time_idx=ti, dd_version=dd_ver, Aa=Aa)
-        res_d["backend"] = f"MUSCLE3 + IMAS IDS (DD {{dd_ver or 'default'}})"
-        res_pkl.write_bytes(pickle.dumps(res_d))
-        inst.send("core_transport_out", Message(eq_msg.timestamp, data=ct.serialize()))
+        code_parameters_xml = inst.get_setting("code_parameters", "str")
+        equilibrium_msg = inst.receive("equilibrium_in")
+        core_profiles_msg = inst.receive("core_profiles_in")
+        equilibrium = dd_compat.make_ids("equilibrium", dd_version=dd_ver)
+        equilibrium.deserialize(equilibrium_msg.data)
+        core_profiles = dd_compat.make_ids("core_profiles", dd_version=dd_ver)
+        core_profiles.deserialize(core_profiles_msg.data)
+        core_transport = run_facit_ids(equilibrium, core_profiles, code_parameters=code_parameters_xml)
+        inst.send("core_transport_out", Message(equilibrium_msg.timestamp, data=core_transport.serialize()))
 
 model = Model(
     "facit_muscle3_coupling",
@@ -230,7 +205,7 @@ model = Model(
         Conduit("facit.core_transport_out", "driver.core_transport_in"),
     ],
 )
-run_simulation(Configuration(model, Settings()), {{"driver": _driver, "facit": _facit}})
+run_simulation(Configuration(model, Settings({{"facit.code_parameters": xml_param}})), {{"driver": _driver, "facit": _facit}})
 """,
             encoding="utf-8",
         )
@@ -241,21 +216,23 @@ run_simulation(Configuration(model, Settings()), {{"driver": _driver, "facit": _
             text=True,
             timeout=120,
         )
-        if proc.returncode != 0 or not ct_bin.is_file() or not res_pkl.is_file():
+        if proc.returncode != 0 or not core_transport_bin.is_file():
             tail = (proc.stderr or proc.stdout or "").strip()[-500:]
             raise RuntimeError(f"FACIT MUSCLE3 execution failed (rc={proc.returncode}): {tail}")
 
-        ct_out = dd_compat.make_ids("core_transport", dd_version=ver_str)
-        ct_out.deserialize(ct_bin.read_bytes())
-        res_out = pickle.loads(res_pkl.read_bytes())
-        return ct_out, res_out
+        core_transport = dd_compat.make_ids("core_transport", dd_version=dd_ver)
+        core_transport.deserialize(core_transport_bin.read_bytes())
+        return core_transport
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="FACIT standalone MUSCLE3 actor / workflow driver.")
     parser.add_argument("--role", choices=("actor", "workflow"), default="actor", help="MUSCLE3 component role")
-    parser.add_argument("--dd-version", default=None, help="Target IMAS DD version (default: $IMAS_VERSION)")
-    parser.add_argument("--Aa", type=float, default=184.0, help="Impurity atomic mass number (default: 184 for W)")
+    parser.add_argument(
+        "--code-parameters",
+        default=str(DEFAULT_CODE_PARAMETERS_PATH),
+        help="Path to XML code_parameters file (actor role)",
+    )
     parser.add_argument("--in-uri", default=os.getenv("FACIT_INPUT_URI", ""), help="Input IMAS URI (workflow role)")
     parser.add_argument("--out-uri", default=os.getenv("FACIT_OUTPUT_URI", ""), help="Output IMAS URI (workflow role)")
     parser.add_argument("--time", type=float, default=None, help="Optional time slice [s] (workflow role)")
@@ -267,13 +244,13 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     if args.role == "actor":
-        FacitMuscle3Actor(dd_version=args.dd_version, Aa=args.Aa).run()
+        FacitMuscle3Actor(code_parameters=args.code_parameters).run()
     else:
         if not args.in_uri or not args.out_uri:
             raise SystemExit("Workflow role requires --in-uri / --out-uri (or FACIT_INPUT_URI / FACIT_OUTPUT_URI).")
         t_env = os.getenv("FACIT_TIME")
         t_req = args.time if args.time is not None else (float(t_env) if t_env else None)
-        run_workflow_component(args.in_uri, args.out_uri, time_val=t_req, dd_version=args.dd_version)
+        run_workflow_component(args.in_uri, args.out_uri, time_val=t_req)
 
 
 if __name__ == "__main__":
