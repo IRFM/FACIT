@@ -3,8 +3,9 @@
 Strictly follows the IMAS actor contract:
 - **Inputs:** ``equilibrium`` IDS, ``core_profiles`` IDS, and an XML ``code_parameters``
   file/string (default: ``input/input_facit.xml``).
-- **Output:** ``core_transport`` IDS **only** (total FACIT transport in ``model[0]``,
-  identifier ``neoclassical`` (index 5), plus ``code.parameters`` provenance).
+- **Output:** ``core_transport`` IDS **only**: three ``neoclassical`` models (index 5),
+  ``model[0..2]`` = Pfirsch-Schlüter, banana-plateau and classical components labelled in
+  ``model.comment`` (total transport = sum over models), plus ``code.parameters`` provenance.
 
 Uses FACIT's own ``dd_compat.py`` and ``facit_runner.py`` — requires NO METIS dependency
 and NO MUSCLE3 dependency.
@@ -153,8 +154,8 @@ def run_facit_ids(
     Returns
     -------
     core_transport : IMAS ``core_transport`` IDS
-        Populated with one model, ``model[0]`` (``neoclassical``, index 5): total FACIT transport
-        (``Da``, ``Vconv``, ``Flux_imp``).
+        Three ``neoclassical`` models (index 5), ``model[0..2]`` = PS, BP, CL components labelled
+        in ``model.comment``; total transport = sum over models.
     """
     params, xml_text = load_code_parameters(code_parameters)
     Aa = float(params["Aa"])
@@ -304,37 +305,43 @@ def run_facit_ids(
     z_max = 74.0 if Aa > 150.0 else min(54.0, 0.45 * Aa)
     z_n_typed = dd_compat.z_n_value(z_max, dd_version=ver_str)
 
-    core_transport.model.resize(1)
-    model = core_transport.model[0]
-    model.identifier.name = "neoclassical"
-    model.identifier.index = 5
-    model.identifier.description = "FACIT total collisional impurity transport"
-    model.flux_multiplier = 0.0
-    model.profiles_1d.resize(1)
-    transport_1d = model.profiles_1d[0]
-    transport_1d.time = time_slice_val
+    components = [
+        ("PS", "FACIT Pfirsch-Schlüter component"),
+        ("BP", "FACIT banana-plateau component"),
+        ("CL", "FACIT classical component"),
+    ]
+    core_transport.model.resize(len(components))
+    for model, (key, label) in zip(core_transport.model, components):
+        model.identifier.name = "neoclassical"
+        model.identifier.index = 5
+        model.identifier.description = "Neoclassical"
+        model.comment = label
+        model.flux_multiplier = 0.0
+        model.profiles_1d.resize(1)
+        transport_1d = model.profiles_1d[0]
+        transport_1d.time = time_slice_val
 
-    transport_1d.grid_d.rho_tor_norm = xli.copy()
-    transport_1d.grid_d.psi = psi.copy()
-    if hasattr(transport_1d, "grid_v"):
-        transport_1d.grid_v.rho_tor_norm = xli.copy()
-        transport_1d.grid_v.psi = psi.copy()
-    transport_1d.grid_flux.rho_tor_norm = xli.copy()
-    transport_1d.grid_flux.psi = psi.copy()
+        transport_1d.grid_d.rho_tor_norm = xli.copy()
+        transport_1d.grid_d.psi = psi.copy()
+        if hasattr(transport_1d, "grid_v"):
+            transport_1d.grid_v.rho_tor_norm = xli.copy()
+            transport_1d.grid_v.psi = psi.copy()
+        transport_1d.grid_flux.rho_tor_norm = xli.copy()
+        transport_1d.grid_flux.psi = psi.copy()
 
-    transport_1d.ion.resize(1)
-    imp = transport_1d.ion[0]
-    dd_compat.set_ion_name(imp, imp_label, dd_version=ver_str)
-    imp.element.resize(1)
-    imp.element[0].a = float(Aa)
-    imp.element[0].z_n = z_n_typed
-    if hasattr(imp, "z_ion_1d"):
-        imp.z_ion_1d = res["Za"].copy()
-    elif hasattr(imp, "z_ion"):
-        imp.z_ion = float(np.mean(res["Za"]))
-    imp.particles.d = res["Da"].copy()
-    imp.particles.v = res["Vconv"].copy()
-    imp.particles.flux = res["Flux_imp"].copy()
+        transport_1d.ion.resize(1)
+        imp = transport_1d.ion[0]
+        dd_compat.set_ion_name(imp, imp_label, dd_version=ver_str)
+        imp.element.resize(1)
+        imp.element[0].a = float(Aa)
+        imp.element[0].z_n = z_n_typed
+        if hasattr(imp, "z_ion_1d"):
+            imp.z_ion_1d = res["Za"].copy()
+        elif hasattr(imp, "z_ion"):
+            imp.z_ion = float(np.mean(res["Za"]))
+        imp.particles.d = res[f"Da_{key}"].copy()
+        imp.particles.v = res[f"Va_{key}"].copy()
+        imp.particles.flux = res[f"Flux_{key}"].copy()
 
     return core_transport
 
@@ -394,9 +401,9 @@ def main(argv: list[str] | None = None) -> None:
         code_parameters=args.code_parameters,
         dd_version=args.dd_version,
     )
-    imp = core_transport.model[0].profiles_1d[0].ion[0]
-    da = np.asarray(imp.particles.d, dtype=float)
-    va = np.asarray(imp.particles.v, dtype=float)
+    ions = [m.profiles_1d[0].ion[0] for m in core_transport.model]
+    da = np.sum([np.asarray(i.particles.d, dtype=float) for i in ions], axis=0)
+    va = np.sum([np.asarray(i.particles.v, dtype=float) for i in ions], axis=0)
     print(
         f"FACIT IMAS OK at t={float(core_transport.time[0]):.2f}s | "
         f"Da=[{da.min():.3e}, {da.max():.3e}] m^2/s | "

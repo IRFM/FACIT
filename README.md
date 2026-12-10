@@ -47,7 +47,7 @@ core_transport = run_facit_ids(equilibrium, core_profiles, code_parameters="inpu
 ### Output
 | Output | Type | Fields written | Notes (DD 3.42 vs DD 4) |
 |---|---|---|---|
-| **`core_transport`** | IMAS IDS | `ids_properties.{homogeneous_time, comment}`, `code.{name, repository, parameters}`, `time`, and **one model** `model[0]` (`identifier` = `neoclassical`, index 5): total FACIT transport (`Da`, `Vconv`, `Flux_imp`).<br>It populates `profiles_1d[0].{time, grid_d, grid_v, grid_flux}` and `ion[0].{name, element[0].{a, z_n}, z_ion_1d, particles.{d, v, flux}}`. | `grid_v` populated in DD 4; `element[0].z_n` is `INT_0D` in DD 4 and `FLT_0D` in DD 3; `ion.name` in DD ≥ 3.42 (`ion.label` in DD < 3.42) |
+| **`core_transport`** | IMAS IDS | `ids_properties.{homogeneous_time, comment}`, `code.{name, repository, parameters}`, `time`, and **three models** `model[0..2]` (`identifier` = `neoclassical`, index 5): the Pfirsch-Schlüter, banana-plateau and classical components (`Da_X`, `Va_X`, flux), named in `model.comment`; the total FACIT transport is their sum.<br>It populates `profiles_1d[0].{time, grid_d, grid_v, grid_flux}` and `ion[0].{name, element[0].{a, z_n}, z_ion_1d, particles.{d, v, flux}}`. | `grid_v` populated in DD 4; `element[0].z_n` is `INT_0D` in DD 4 and `FLT_0D` in DD 3; `ion.name` in DD ≥ 3.42 (`ion.label` in DD < 3.42) |
 
 *(In MUSCLE3 mode, these exact serialized IDSs flow over ports `F_INIT: [equilibrium_in, core_profiles_in]` → `O_F: [core_transport_out]` with `facit.code_parameters: '../../../../input/input_facit.xml'` as declared in `coupling.ymmsl`.)*
 

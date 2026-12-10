@@ -279,6 +279,9 @@ def run_facit_profiles(
             "Va_PS": np.asarray(out[14], dtype=float),
             "Va_BP": np.asarray(out[15], dtype=float),
             "Va_CL": np.asarray(out[16], dtype=float),
+            "Flux_PS": np.asarray(-out[5] * gradNa + Na_f * out[14], dtype=float),
+            "Flux_BP": np.asarray(-out[6] * gradNa + Na_f * out[15], dtype=float),
+            "Flux_CL": np.asarray(-out[7] * gradNa + Na_f * out[16], dtype=float),
         }
 
     # Legacy single-ion kernel (facit.f90)
@@ -337,4 +340,7 @@ def run_facit_profiles(
         "Va_PS": np.asarray(out[29], dtype=float),
         "Va_BP": np.asarray(out[30], dtype=float),
         "Va_CL": np.asarray(out[31], dtype=float),
+        "Flux_PS": np.asarray(-out[20] * gradNa + Na_f * out[29], dtype=float),
+        "Flux_BP": np.asarray(-out[21] * gradNa + Na_f * out[30], dtype=float),
+        "Flux_CL": np.asarray(-out[22] * gradNa + Na_f * out[31], dtype=float),
     }
