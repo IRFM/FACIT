@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<parameters>
+
+    <!-- Physics kernel: multi_ion (default, actively maintained facit_mi.f90)
+         or single_ion (legacy facit.f90 for regression comparison) -->
+    <kernel> multi_ion </kernel>
+
+    <!-- Trace impurity atomic mass number (e.g. 184.0 for Tungsten) -->
+    <Aa> 184.0 </Aa>
+
+    <!-- Number of poloidal angle grid points -->
+    <nth> 33 </nth>
+
+    <!-- Include poloidal asymmetry (1=yes, 0=no) -->
+    <pol_asym> 1 </pol_asym>
+
+    <!-- Impose poloidal asymmetry from input PhiV/NV (1=yes, 0=self-consistent; facit_mi only) -->
+    <pol_asym_in> 0 </pol_asym_in>
+
+    <!-- Use full 2-D flux-surface geometry (1=yes, 0=analytical) -->
+    <full_geom> 0 </full_geom>
+
+    <!-- Centrifugal rotation (-1=auto from core_profiles velocity, 0=off, 1=on) -->
+    <use_rotation> -1 </use_rotation>
+
+</parameters>

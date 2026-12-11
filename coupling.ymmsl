@@ -1,0 +1,41 @@
+ymmsl_version: v0.1
+
+# FACIT standalone MUSCLE3 workflow (run via ./run_muscle from the FACIT repository root).
+# Follows the ITER PION coupling.ymmsl convention:
+#   - Only serialized IMAS IDSs flow on conduits (equilibrium, core_profiles -> core_transport).
+#   - Actor configuration is supplied exclusively via the XML code_parameters file.
+
+model:
+  name: facit_standalone_workflow
+  components:
+    workflow:
+      implementation: workflow
+      ports:
+        o_i: [equilibrium_out, core_profiles_out]
+        s: [core_transport_in]
+    facit:
+      implementation: facit
+      ports:
+        f_init: [equilibrium_in, core_profiles_in]
+        o_f: [core_transport_out]
+  conduits:
+    workflow.equilibrium_out: facit.equilibrium_in
+    workflow.core_profiles_out: facit.core_profiles_in
+    facit.core_transport_out: workflow.core_transport_in
+
+settings:
+  facit.code_parameters: '../../../../input/input_facit.xml'
+
+resources:
+  workflow:
+    threads: 1
+  facit:
+    threads: 1
+
+implementations:
+  workflow:
+    executable: python3
+    args: ../../../../python_src/facit_muscle3.py --role workflow
+  facit:
+    executable: python3
+    args: ../../../../python_src/facit_muscle3.py --role actor
